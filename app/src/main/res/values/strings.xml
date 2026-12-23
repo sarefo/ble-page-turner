@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">BLE Page Turner</string>
+    <string name="tile_label">Page Turner</string>
+</resources>
