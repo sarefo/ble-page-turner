@@ -65,6 +65,7 @@ class PageTurnerService : Service() {
     private var silentTrack: AudioTrack? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var pairingReceiver: BroadcastReceiver? = null
+    private var screenOffReceiver: BroadcastReceiver? = null
     private var lastVolumeEventMs = 0L
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -116,6 +117,7 @@ class PageTurnerService : Service() {
 
         setupVolumeCapture()
         registerPairingReceiver()
+        registerScreenOffReceiver()
 
         TurnerState.update {
             it.copy(
@@ -129,6 +131,9 @@ class PageTurnerService : Service() {
 
         val ok = BleHidPeripheral.activate(this) { phase, statusText, peerInfo ->
             if (!started) return@activate
+            if (phase == TurnerState.BlePhase.READY) {
+                refreshMediaSessionActive()
+            }
             TurnerState.update {
                 it.copy(
                     running = phase != TurnerState.BlePhase.STOPPED,
@@ -218,13 +223,45 @@ class PageTurnerService : Service() {
         }
     }
 
+    private fun refreshMediaSessionActive() {
+        val session = mediaSession ?: return
+        try {
+            session.setPlaybackState(
+                PlaybackState.Builder()
+                    .setState(PlaybackState.STATE_PLAYING, 0L, 1.0f)
+                    .setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE)
+                    .build(),
+            )
+            session.isActive = true
+        } catch (e: Exception) {
+            Log.w(TAG, "refreshMediaSessionActive failed", e)
+        }
+    }
+
+    private fun registerScreenOffReceiver() {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                if (intent.action == Intent.ACTION_SCREEN_OFF && started) {
+                    refreshMediaSessionActive()
+                }
+            }
+        }
+        val filter = IntentFilter(Intent.ACTION_SCREEN_OFF)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(receiver, filter, RECEIVER_NOT_EXPORTED)
+        } else {
+            registerReceiver(receiver, filter)
+        }
+        screenOffReceiver = receiver
+    }
+
     private fun registerPairingReceiver() {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
                 if (intent.action != BluetoothDevice.ACTION_PAIRING_REQUEST) return
                 val variant = intent.getIntExtra(BluetoothDevice.EXTRA_PAIRING_VARIANT, -1)
-                Log.i(TAG, "Pairing request received (variant=$variant); CrossPlay/CrossPoint passkey is 123456")
-                TurnerState.log("Pairing prompt — PIN is 123456 on CrossPlay")
+                Log.i(TAG, "Pairing request received (variant=$variant)")
+                TurnerState.log("Pairing prompt — tap Pair (older firmware: PIN 123456)")
             }
         }
         val filter = IntentFilter(BluetoothDevice.ACTION_PAIRING_REQUEST)
@@ -325,6 +362,14 @@ class PageTurnerService : Service() {
             }
         }
         pairingReceiver = null
+
+        screenOffReceiver?.let {
+            try {
+                unregisterReceiver(it)
+            } catch (_: Exception) {
+            }
+        }
+        screenOffReceiver = null
 
         try {
             silentTrack?.stop()

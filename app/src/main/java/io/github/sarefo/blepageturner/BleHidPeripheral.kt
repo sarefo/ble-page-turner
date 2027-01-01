@@ -11,18 +11,23 @@ import android.bluetooth.BluetoothGattServerCallback
 import android.bluetooth.BluetoothGattService
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
+import android.bluetooth.BluetoothStatusCodes
 import android.bluetooth.le.AdvertiseData
 import android.bluetooth.le.AdvertisingSet
 import android.bluetooth.le.AdvertisingSetCallback
 import android.bluetooth.le.AdvertisingSetParameters
 import android.bluetooth.le.BluetoothLeAdvertiser
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.ParcelUuid
 import android.util.Log
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Process-scoped BLE HID-over-GATT (HOGP, service 0x1812) Keyboard peripheral.
@@ -91,6 +96,7 @@ object BleHidPeripheral {
 
     private val EMPTY_REPORT = ByteArray(8)
     private const val KEY_HOLD_MS = 45L
+    private const val TX_BUSY_RETRY_MS = 25L
 
     private var appContext: Context? = null
     private var btManager: BluetoothManager? = null
@@ -99,6 +105,10 @@ object BleHidPeripheral {
     private var advertisingSet: AdvertisingSet? = null
     private var gattServer: BluetoothGattServer? = null
     private var serviceReady = false
+    private var btStateReceiverRegistered = false
+
+    private val subscribedReportDevices = ConcurrentHashMap.newKeySet<String>()
+    private val subscribedBootDevices = ConcurrentHashMap.newKeySet<String>()
 
     private var reportChar: BluetoothGattCharacteristic? = null
     private var bootReportChar: BluetoothGattCharacteristic? = null
@@ -164,19 +174,36 @@ object BleHidPeripheral {
         }
         advertiser = adv
         active = true
+        ensureBtStateReceiverRegistered(appCtx)
 
         if (gattServer != null && serviceReady) {
             val dev = connectedDevice
-            if (dev != null) {
+            val stillConnected = dev != null &&
+                try {
+                    mgr.getConnectionState(dev, BluetoothProfile.GATT_SERVER) == BluetoothProfile.STATE_CONNECTED
+                } catch (_: Exception) {
+                    false
+                }
+            if (dev != null && stillConnected) {
                 val label = dev.name?.takeIf { it.isNotBlank() } ?: dev.address
+                reportSubscribed = subscribedReportDevices.contains(dev.address)
+                bootSubscribed = subscribedBootDevices.contains(dev.address)
                 if (reportSubscribed || bootSubscribed) {
                     Log.i(TAG, "Re-activated with existing reader link ($label)")
                     TurnerState.log("Resumed — $label still connected")
                     emitState(TurnerState.BlePhase.READY, "Ready — use Volume buttons", label)
                 } else {
                     emitState(TurnerState.BlePhase.CONNECTED, "Connected — awaiting HID subscribe", label)
+                    ensureAdvertisingStarted()
                 }
             } else {
+                if (dev != null) {
+                    subscribedReportDevices.remove(dev.address)
+                    subscribedBootDevices.remove(dev.address)
+                }
+                connectedDevice = null
+                reportSubscribed = false
+                bootSubscribed = false
                 ensureAdvertisingStarted()
             }
             return true
@@ -204,6 +231,39 @@ object BleHidPeripheral {
     }
 
     @Synchronized
+    private fun ensureBtStateReceiverRegistered(appCtx: Context) {
+        if (btStateReceiverRegistered) return
+        val filter = IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                appCtx.registerReceiver(btStateReceiver, filter, Context.RECEIVER_EXPORTED)
+            } else {
+                appCtx.registerReceiver(btStateReceiver, filter)
+            }
+            btStateReceiverRegistered = true
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to register Bluetooth state receiver", e)
+        }
+    }
+
+    private val btStateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action != BluetoothAdapter.ACTION_STATE_CHANGED) return
+            val state = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)
+            if (state == BluetoothAdapter.STATE_TURNING_OFF || state == BluetoothAdapter.STATE_OFF) {
+                Log.i(TAG, "Bluetooth turning off (state=$state); tearing down GATT server and advertising set")
+                val wasActive = active
+                val listener = onStateChanged
+                teardownAll()
+                if (wasActive) {
+                    TurnerState.log("Bluetooth turned off")
+                    listener?.invoke(TurnerState.BlePhase.ERROR, "Bluetooth is off", "")
+                }
+            }
+        }
+    }
+
+    @Synchronized
     private fun teardownAll() {
         active = false
         serviceReady = false
@@ -219,6 +279,8 @@ object BleHidPeripheral {
         connectedDevice = null
         reportSubscribed = false
         bootSubscribed = false
+        subscribedReportDevices.clear()
+        subscribedBootDevices.clear()
     }
 
     private fun emitState(phase: TurnerState.BlePhase, statusText: String, peerInfo: String) {
@@ -234,23 +296,51 @@ object BleHidPeripheral {
             protocolMode.toInt() == 0 && bootSubscribed -> bootReportChar
             reportSubscribed -> reportChar
             bootSubscribed -> bootReportChar
-            serviceReady -> reportChar
             else -> null
         } ?: return false
 
         txHandler.post {
             val press = byteArrayOf(0x00, 0x00, usage, 0x00, 0x00, 0x00, 0x00, 0x00)
             lastReport = press
-            val okPress = notifyReport(server, dev, targetChar, press)
-            Log.i(TAG, "TX press $label (0x${"%02X".format(usage)}): $okPress")
+            sendWithBusyRetry(server, dev, targetChar, press, "press $label (0x${"%02X".format(usage)})") {
+                txHandler.postDelayed({
+                    val curDev = connectedDevice ?: return@postDelayed
+                    val curServer = gattServer ?: return@postDelayed
+                    lastReport = EMPTY_REPORT
+                    sendWithBusyRetry(curServer, curDev, targetChar, EMPTY_REPORT, "release $label")
+                }, KEY_HOLD_MS)
+            }
+        }
+        return true
+    }
+
+    private fun sendWithBusyRetry(
+        server: BluetoothGattServer,
+        device: BluetoothDevice,
+        characteristic: BluetoothGattCharacteristic,
+        payload: ByteArray,
+        desc: String,
+        onSent: (() -> Unit)? = null,
+    ) {
+        val status = notifyReport(server, device, characteristic, payload)
+        Log.i(TAG, "TX $desc: status=$status")
+        if (status == BluetoothGatt.GATT_SUCCESS) {
+            onSent?.invoke()
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            status == BluetoothStatusCodes.ERROR_GATT_WRITE_REQUEST_BUSY
+        ) {
             txHandler.postDelayed({
                 val curDev = connectedDevice ?: return@postDelayed
                 val curServer = gattServer ?: return@postDelayed
-                lastReport = EMPTY_REPORT
-                notifyReport(curServer, curDev, targetChar, EMPTY_REPORT)
-            }, KEY_HOLD_MS)
+                val retryStatus = notifyReport(curServer, curDev, characteristic, payload)
+                Log.i(TAG, "TX retry $desc: status=$retryStatus")
+                if (retryStatus == BluetoothGatt.GATT_SUCCESS) {
+                    onSent?.invoke()
+                }
+            }, TX_BUSY_RETRY_MS)
         }
-        return true
     }
 
     @Suppress("DEPRECATION")
@@ -259,18 +349,21 @@ object BleHidPeripheral {
         device: BluetoothDevice,
         characteristic: BluetoothGattCharacteristic,
         payload: ByteArray,
-    ): Boolean {
+    ): Int {
         return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                val res = server.notifyCharacteristicChanged(device, characteristic, false, payload)
-                res == BluetoothGatt.GATT_SUCCESS
+                server.notifyCharacteristicChanged(device, characteristic, false, payload)
             } else {
                 characteristic.value = payload
-                server.notifyCharacteristicChanged(device, characteristic, false)
+                if (server.notifyCharacteristicChanged(device, characteristic, false)) {
+                    BluetoothGatt.GATT_SUCCESS
+                } else {
+                    BluetoothGatt.GATT_FAILURE
+                }
             }
         } catch (e: Exception) {
             Log.e(TAG, "notifyCharacteristicChanged failed", e)
-            false
+            BluetoothGatt.GATT_FAILURE
         }
     }
 
@@ -473,25 +566,26 @@ object BleHidPeripheral {
             val label = device.name?.takeIf { it.isNotBlank() } ?: device.address
             when (newState) {
                 BluetoothProfile.STATE_CONNECTED -> {
-                    Log.i(TAG, "Connected: $label (${device.address})")
-                    connectedDevice = device
-                    reportSubscribed = false
-                    bootSubscribed = false
-                    pauseAdvertising()
-                    TurnerState.log("Connected: $label")
-                    emitState(TurnerState.BlePhase.CONNECTED, "Connected — awaiting HID subscribe", label)
+                    // Android notifies BluetoothGattServerCallback for EVERY BLE link on the
+                    // phone (watches, earbuds, trackers, etc.). Never overwrite connectedDevice
+                    // or pause HID advertising until a peer actually subscribes to our HID CCCD.
+                    Log.d(TAG, "GATT link up: $label (${device.address})")
                 }
 
                 BluetoothProfile.STATE_DISCONNECTED -> {
-                    Log.i(TAG, "Disconnected: $label (status=$status)")
+                    subscribedReportDevices.remove(device.address)
+                    subscribedBootDevices.remove(device.address)
                     if (connectedDevice?.address == device.address) {
+                        Log.i(TAG, "Reader disconnected: $label (status=$status)")
                         connectedDevice = null
                         reportSubscribed = false
                         bootSubscribed = false
-                    }
-                    TurnerState.log("Disconnected: $label")
-                    if (active) {
-                        ensureAdvertisingStarted()
+                        TurnerState.log("Disconnected: $label")
+                        if (active) {
+                            ensureAdvertisingStarted()
+                        }
+                    } else {
+                        Log.d(TAG, "Ignoring non-reader GATT disconnect: $label (status=$status)")
                     }
                 }
             }
@@ -559,8 +653,8 @@ object BleHidPeripheral {
                 UUID_REPORT_REFERENCE -> REPORT_REF_INPUT_1
                 UUID_CCCD -> {
                     val sub = when (descriptor.characteristic?.uuid) {
-                        UUID_REPORT -> reportSubscribed
-                        UUID_BOOT_KEYBOARD_INPUT -> bootSubscribed
+                        UUID_REPORT -> subscribedReportDevices.contains(device.address)
+                        UUID_BOOT_KEYBOARD_INPUT -> subscribedBootDevices.contains(device.address)
                         else -> false
                     }
                     if (sub) BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
@@ -587,14 +681,29 @@ object BleHidPeripheral {
             if (descriptor.uuid == UUID_CCCD && value != null && value.size >= 2) {
                 val enabled = value[0].toInt() and 0x01 != 0
                 when (descriptor.characteristic?.uuid) {
-                    UUID_REPORT -> reportSubscribed = enabled
-                    UUID_BOOT_KEYBOARD_INPUT -> bootSubscribed = enabled
+                    UUID_REPORT -> {
+                        if (enabled) subscribedReportDevices.add(device.address)
+                        else subscribedReportDevices.remove(device.address)
+                    }
+                    UUID_BOOT_KEYBOARD_INPUT -> {
+                        if (enabled) subscribedBootDevices.add(device.address)
+                        else subscribedBootDevices.remove(device.address)
+                    }
                 }
                 val label = device.name?.takeIf { it.isNotBlank() } ?: device.address
-                if (reportSubscribed || bootSubscribed) {
-                    TurnerState.log("Reader ready (HID subscribed)")
+                val peerReportSub = subscribedReportDevices.contains(device.address)
+                val peerBootSub = subscribedBootDevices.contains(device.address)
+                if (peerReportSub || peerBootSub) {
+                    connectedDevice = device
+                    reportSubscribed = peerReportSub
+                    bootSubscribed = peerBootSub
+                    pauseAdvertising()
+                    Log.i(TAG, "Reader ready: $label (${device.address})")
+                    TurnerState.log("Reader ready: $label (HID subscribed)")
                     emitState(TurnerState.BlePhase.READY, "Ready — use Volume buttons", label)
-                } else {
+                } else if (connectedDevice?.address == device.address) {
+                    reportSubscribed = false
+                    bootSubscribed = false
                     emitState(TurnerState.BlePhase.CONNECTED, "Connected (not subscribed)", label)
                 }
             }

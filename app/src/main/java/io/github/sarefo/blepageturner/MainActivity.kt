@@ -318,9 +318,9 @@ class MainActivity : AppCompatActivity() {
             TurnerState.BlePhase.STOPPED ->
                 "Tap Start, then pair from your e-reader's Bluetooth page-turner settings."
             TurnerState.BlePhase.ADVERTISING ->
-                "On your reader: Bluetooth Page Turner → Scan → pick \"${snap.advertisedName}\".\nIf Android asks for a pairing PIN (CrossPlay/CrossPoint), enter 123456."
+                "On your reader: Bluetooth Page Turner → Scan → pick \"${snap.advertisedName}\".\nTap Pair if prompted (older firmware may ask for PIN 123456)."
             TurnerState.BlePhase.CONNECTED ->
-                "Connected to ${snap.peerInfo}. If Android prompts for a pairing PIN, enter 123456."
+                "Connected to ${snap.peerInfo}. Tap Pair if Android prompts (older firmware: PIN 123456)."
             TurnerState.BlePhase.READY ->
                 "Connected to ${snap.peerInfo}. You can lock your phone and use Volume Down/Up to turn pages!"
             TurnerState.BlePhase.ERROR ->
