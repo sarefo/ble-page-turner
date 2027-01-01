@@ -55,16 +55,30 @@ class MainActivity : AppCompatActivity() {
         val COLOR_CARD_BG = Color.parseColor("#171B25")
         val COLOR_CARD_STROKE = Color.parseColor("#252C3B")
 
-        val COLOR_PREV_FILL_READY = Color.parseColor("#0E1117")
-        val COLOR_PREV_STROKE_READY = Color.parseColor("#242B3A")
-        val COLOR_PREV_FILL_IDLE = Color.parseColor("#0A0C10")
-        val COLOR_PREV_STROKE_IDLE = Color.parseColor("#171B23")
+        val COLOR_PREV_FILL_READY = Color.parseColor("#120E09")
+        val COLOR_PREV_STROKE_READY = Color.parseColor("#36291A")
+        val COLOR_PREV_FILL_IDLE = Color.parseColor("#0C0A08")
+        val COLOR_PREV_STROKE_IDLE = Color.parseColor("#201A12")
+        val COLOR_PREV_ICON_READY = Color.parseColor("#C7A97C")
+        val COLOR_PREV_LABEL_READY = Color.parseColor("#8F7755")
+        val COLOR_PREV_DIM = Color.parseColor("#544736")
 
-        val COLOR_NEXT_FILL_READY = Color.parseColor("#101A1E")
-        val COLOR_NEXT_STROKE_READY = Color.parseColor("#245847")
-        val COLOR_NEXT_FILL_IDLE = Color.parseColor("#0D1015")
-        val COLOR_NEXT_STROKE_WAIT = Color.parseColor("#352B19")
-        val COLOR_NEXT_STROKE_OFF = Color.parseColor("#1C212C")
+        val COLOR_NEXT_FILL_READY = Color.parseColor("#1A130A")
+        val COLOR_NEXT_STROKE_READY = Color.parseColor("#6B4A1B")
+        val COLOR_NEXT_FILL_WAIT = Color.parseColor("#120E09")
+        val COLOR_NEXT_STROKE_WAIT = Color.parseColor("#3E2D15")
+        val COLOR_NEXT_FILL_OFF = Color.parseColor("#0F0C08")
+        val COLOR_NEXT_STROKE_OFF = Color.parseColor("#292014")
+        val COLOR_NEXT_ICON_READY = Color.parseColor("#F8D28B")
+        val COLOR_NEXT_LABEL_READY = Color.parseColor("#C79B52")
+        val COLOR_NEXT_ICON_WAIT = Color.parseColor("#856B45")
+        val COLOR_NEXT_LABEL_WAIT = Color.parseColor("#6E593A")
+        val COLOR_NEXT_ICON_OFF = Color.parseColor("#63523B")
+        val COLOR_NEXT_LABEL_OFF = Color.parseColor("#524432")
+        val COLOR_NEXT_HINT = Color.parseColor("#8A7456")
+
+        val COLOR_AMBER_FLASH_NEXT = Color.parseColor("#F59E0B")
+        val COLOR_AMBER_FLASH_PREV = Color.parseColor("#D97706")
 
         val COLOR_EMERALD = Color.parseColor("#34D399")
         val COLOR_EMERALD_SOFT = Color.parseColor("#6EE7B7")
@@ -81,8 +95,6 @@ class MainActivity : AppCompatActivity() {
         val COLOR_TEXT_PRIMARY = Color.parseColor("#E6EBF2")
         val COLOR_TEXT_SECONDARY = Color.parseColor("#8893A5")
         val COLOR_TEXT_MUTED = Color.parseColor("#5B6578")
-        val COLOR_TEXT_DIM = Color.parseColor("#444D5E")
-        val COLOR_NEXT_LABEL_READY = Color.parseColor("#92B0A6")
     }
 
     private lateinit var statusDot: View
@@ -411,11 +423,11 @@ class MainActivity : AppCompatActivity() {
             isFocusable = true
             contentDescription = if (isNext) "Next page" else "Previous page"
             background = roundedRipple(
-                fillColor = if (isNext) COLOR_NEXT_FILL_IDLE else COLOR_PREV_FILL_IDLE,
+                fillColor = if (isNext) COLOR_NEXT_FILL_OFF else COLOR_PREV_FILL_IDLE,
                 strokeColor = if (isNext) COLOR_NEXT_STROKE_OFF else COLOR_PREV_STROKE_IDLE,
                 strokeWidthPx = dp(1),
                 radiusPx = dpf(28f),
-                rippleColor = if (isNext) 0x2834D399 else 0x20FFFFFF,
+                rippleColor = if (isNext) 0x26F59E0B else 0x1AF59E0B,
             )
         }
 
@@ -424,7 +436,7 @@ class MainActivity : AppCompatActivity() {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = dpf(28f)
-                setColor(if (isNext) COLOR_EMERALD else Color.WHITE)
+                setColor(if (isNext) COLOR_AMBER_FLASH_NEXT else COLOR_AMBER_FLASH_PREV)
             }
         }
         zone.addView(
@@ -444,7 +456,10 @@ class MainActivity : AppCompatActivity() {
         val iconSize = if (isNext) dp(68) else dp(52)
         val icon = ImageView(this).apply {
             setImageResource(if (isNext) R.drawable.ic_chevron_next else R.drawable.ic_chevron_prev)
-            ImageViewCompat.setImageTintList(this, ColorStateList.valueOf(COLOR_TEXT_DIM))
+            ImageViewCompat.setImageTintList(
+                this,
+                ColorStateList.valueOf(if (isNext) COLOR_NEXT_ICON_OFF else COLOR_PREV_DIM),
+            )
         }
         content.addView(icon, LinearLayout.LayoutParams(iconSize, iconSize))
 
@@ -453,7 +468,7 @@ class MainActivity : AppCompatActivity() {
             textSize = if (isNext) 14f else 13f
             letterSpacing = if (isNext) 0.26f else 0.24f
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            setTextColor(COLOR_TEXT_DIM)
+            setTextColor(if (isNext) COLOR_NEXT_LABEL_OFF else COLOR_PREV_DIM)
             gravity = Gravity.CENTER
             setPadding(0, dp(if (isNext) 10 else 8), 0, 0)
         }
@@ -472,7 +487,7 @@ class MainActivity : AppCompatActivity() {
             nextHint = TextView(this).apply {
                 text = "Tap to turn on"
                 textSize = 12.5f
-                setTextColor(COLOR_TEXT_MUTED)
+                setTextColor(COLOR_NEXT_HINT)
                 gravity = Gravity.CENTER
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
@@ -576,7 +591,7 @@ class MainActivity : AppCompatActivity() {
                 .scaleY(1f)
                 .setDuration(260L)
                 .withEndAction {
-                    nextHint.setTextColor(COLOR_TEXT_MUTED)
+                    nextHint.setTextColor(COLOR_NEXT_HINT)
                 }
                 .start()
         }
@@ -990,47 +1005,52 @@ class MainActivity : AppCompatActivity() {
                 )
             }
 
-            // Blind-tap Prev / Next zone visuals (only rebuild drawables on state transitions so active ripples finish smoothly)
+            // Blind-tap Prev / Next zone visuals (warm amber palette; rebuild only on state transitions so active ripples finish smoothly)
             prevZone.background = roundedRipple(
                 fillColor = if (ready) COLOR_PREV_FILL_READY else COLOR_PREV_FILL_IDLE,
                 strokeColor = if (ready) COLOR_PREV_STROKE_READY else COLOR_PREV_STROKE_IDLE,
                 strokeWidthPx = dp(1),
                 radiusPx = dpf(28f),
-                rippleColor = if (ready) 0x24FFFFFF else 0x18FFFFFF,
+                rippleColor = if (ready) 0x22F59E0B else 0x16F59E0B,
             )
             ImageViewCompat.setImageTintList(
                 prevIcon,
-                ColorStateList.valueOf(if (ready) Color.parseColor("#B0BACB") else COLOR_TEXT_DIM),
+                ColorStateList.valueOf(if (ready) COLOR_PREV_ICON_READY else COLOR_PREV_DIM),
             )
-            prevLabel.setTextColor(if (ready) COLOR_TEXT_SECONDARY else COLOR_TEXT_DIM)
+            prevLabel.setTextColor(if (ready) COLOR_PREV_LABEL_READY else COLOR_PREV_DIM)
 
+            val nextFill = when {
+                ready -> COLOR_NEXT_FILL_READY
+                waiting -> COLOR_NEXT_FILL_WAIT
+                else -> COLOR_NEXT_FILL_OFF
+            }
             val nextStroke = when {
                 ready -> COLOR_NEXT_STROKE_READY
                 waiting -> COLOR_NEXT_STROKE_WAIT
                 else -> COLOR_NEXT_STROKE_OFF
             }
             nextZone.background = roundedRipple(
-                fillColor = if (ready) COLOR_NEXT_FILL_READY else COLOR_NEXT_FILL_IDLE,
+                fillColor = nextFill,
                 strokeColor = nextStroke,
                 strokeWidthPx = if (ready) dpf(1.5f).toInt().coerceAtLeast(1) else dp(1),
                 radiusPx = dpf(28f),
-                rippleColor = if (ready) 0x2B34D399 else 0x1EFFFFFF,
+                rippleColor = if (ready) 0x30F59E0B else 0x1EF59E0B,
             )
             ImageViewCompat.setImageTintList(
                 nextIcon,
                 ColorStateList.valueOf(
                     when {
-                        ready -> COLOR_TEXT_PRIMARY
-                        waiting -> COLOR_TEXT_MUTED
-                        else -> COLOR_TEXT_DIM
+                        ready -> COLOR_NEXT_ICON_READY
+                        waiting -> COLOR_NEXT_ICON_WAIT
+                        else -> COLOR_NEXT_ICON_OFF
                     },
                 ),
             )
             nextLabel.setTextColor(
                 when {
                     ready -> COLOR_NEXT_LABEL_READY
-                    waiting -> COLOR_TEXT_MUTED
-                    else -> COLOR_TEXT_DIM
+                    waiting -> COLOR_NEXT_LABEL_WAIT
+                    else -> COLOR_NEXT_LABEL_OFF
                 },
             )
         }
