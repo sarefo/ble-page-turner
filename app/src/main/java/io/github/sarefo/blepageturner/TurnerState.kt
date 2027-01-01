@@ -45,6 +45,7 @@ object TurnerState {
     private const val KEY_SWAP_VOLUME = "swap_volume"
     private const val KEY_HAPTIC = "haptic"
     private const val KEY_PRESET = "key_preset"
+    private const val KEY_KEEP_SCREEN_ON = "keep_screen_on"
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val listeners = CopyOnWriteArraySet<(Snapshot) -> Unit>()
@@ -98,5 +99,12 @@ object TurnerState {
 
     fun setKeyPreset(ctx: Context, preset: KeyPreset) {
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putInt(KEY_PRESET, preset.id).apply()
+    }
+
+    fun isKeepScreenOn(ctx: Context): Boolean =
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_KEEP_SCREEN_ON, true)
+
+    fun setKeepScreenOn(ctx: Context, enabled: Boolean) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_KEEP_SCREEN_ON, enabled).apply()
     }
 }

@@ -1,6 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.X4ProPageTurner" parent="Theme.Material3.DayNight.NoActionBar">
-        <item name="android:statusBarColor">?android:attr/colorBackground</item>
+    <style name="Theme.X4ProPageTurner" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="android:windowBackground">#050507</item>
+        <item name="android:colorBackground">#050507</item>
+        <item name="colorSurface">#0D1016</item>
+        <item name="colorSurfaceContainer">#12161F</item>
+        <item name="colorSurfaceContainerHigh">#161B26</item>
+        <item name="colorOnSurface">#E6EBF2</item>
+        <item name="colorOnSurfaceVariant">#8C96A8</item>
+        <item name="colorPrimary">#34D399</item>
+        <item name="colorOnPrimary">#042218</item>
+        <item name="colorOutline">#252B37</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:enforceNavigationBarContrast">false</item>
     </style>
 </resources>

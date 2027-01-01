@@ -296,7 +296,24 @@ class PageTurnerService : Service() {
                 @Suppress("DEPRECATION")
                 getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
             }
-            val effect = if (next) {
+            val effect = if (
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+                vibrator.areAllPrimitivesSupported(
+                    VibrationEffect.Composition.PRIMITIVE_CLICK,
+                    VibrationEffect.Composition.PRIMITIVE_TICK,
+                )
+            ) {
+                if (next) {
+                    VibrationEffect.startComposition()
+                        .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 0.9f)
+                        .compose()
+                } else {
+                    VibrationEffect.startComposition()
+                        .addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, 0.6f)
+                        .addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, 0.6f, 55)
+                        .compose()
+                }
+            } else if (next) {
                 VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK)
             } else {
                 VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK)
